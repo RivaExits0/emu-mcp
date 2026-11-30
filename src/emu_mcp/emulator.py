@@ -92,9 +92,23 @@ class EmuSession:
             "path": lb.path,
             "format": lb.format,
             "arch": lb.arch,
+            "abi": self.calling_convention(),
             "segments": len(lb.segments),
             "symbols": len(lb.symbols),
         }
+
+    def calling_convention(self) -> str:
+        """Return the argument-passing convention implied by arch + format."""
+        if self.arch == "x64":
+            # PE/COFF x64 uses the Microsoft convention, not System V.
+            return "win64" if self.loaded and self.loaded.format == "pe" else "sysv"
+        if self.arch == "x86":
+            return "cdecl"
+        if self.arch == "arm":
+            return "aapcs"
+        if self.arch == "arm64":
+            return "aapcs64"
+        return "unknown"
 
     def reset(self) -> None:
         self.loaded = None
@@ -425,14 +439,53 @@ class EmuSession:
         uc.reg_write(C.UC_X86_REG_EIP, func_addr & 0xFFFFFFFF)
 
     def _setup_x64_args(self, uc, func_addr, parsed):
-        """x86-64 SysV: integer args in rdi..r9, float args in xmm0..xmm7."""
+        """Set up x86-64 arguments for System V or Microsoft (PE) x64.
+
+        System V assigns integer and SSE arguments independently (rdi..r9,
+        xmm0..xmm7). Microsoft x64 assigns by argument position (rcx, rdx, r8,
+        r9 / xmm0..xmm3) and reserves 32 bytes of shadow space above the
+        return address before the stack arguments.
+        """
         import unicorn.x86_const as C
+        win64 = self.loaded is not None and self.loaded.format == "pe"
+        if win64:
+            gp_regs = [C.UC_X86_REG_RCX, C.UC_X86_REG_RDX,
+                       C.UC_X86_REG_R8, C.UC_X86_REG_R9]
+            xmm_regs = [getattr(C, f"UC_X86_REG_XMM{i}") for i in range(4)]
+            stack_slots: List[Tuple[int, bytes]] = []
+            for idx, (is_float, value) in enumerate(parsed):
+                if is_float:
+                    bits = self._double_bits(value)
+                    if idx < len(xmm_regs):
+                        uc.reg_write(xmm_regs[idx], bits)
+                    else:
+                        stack_slots.append((8, struct.pack("<Q", bits)))
+                else:
+                    val = value & 0xFFFFFFFFFFFFFFFF
+                    if idx < len(gp_regs):
+                        uc.reg_write(gp_regs[idx], val)
+                    else:
+                        stack_slots.append((8, struct.pack("<Q", val)))
+            shadow = 32
+            total = 8 + shadow + sum(s[0] for s in stack_slots)
+            # Windows x64 also has RSP % 16 == 8 at function entry.
+            base = self._stack_base(total, 16, 8)
+            uc.mem_write(base + 8, b"\x00" * shadow)
+            off = base + 8 + shadow
+            for size, data in stack_slots:
+                uc.mem_write(off, data)
+                off += size
+            uc.mem_write(base, struct.pack("<Q", SENTINEL))
+            uc.reg_write(C.UC_X86_REG_RSP, base)
+            uc.reg_write(C.UC_X86_REG_RIP, func_addr & 0xFFFFFFFFFFFFFFFF)
+            return
+
         int_regs = [C.UC_X86_REG_RDI, C.UC_X86_REG_RSI, C.UC_X86_REG_RDX,
                     C.UC_X86_REG_RCX, C.UC_X86_REG_R8, C.UC_X86_REG_R9]
         xmm_regs = [getattr(C, f"UC_X86_REG_XMM{i}") for i in range(8)]
         int_idx = 0
         xmm_idx = 0
-        stack_slots: List[Tuple[int, bytes]] = []
+        stack_slots = []
         for is_float, value in parsed:
             if is_float:
                 bits = self._double_bits(value)

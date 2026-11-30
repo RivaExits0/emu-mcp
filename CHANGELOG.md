@@ -17,9 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cap `emu_trace` `limit` at 10,000 addresses per page.
 - Document the limits in the README and tool table.
 
+### Added
+- Microsoft x64 calling convention for PE binaries: positional
+  rcx/rdx/r8/r9 and xmm0..xmm3 arguments, 32-byte shadow space, and the
+  correct stack layout. ELF/Mach-O x64 keeps System V.
+- `emu_load` reports the selected convention in the new `abi` field.
+
 ### Tests
 - Added `tests/test_limits.py` covering emulator-level and MCP-level boundary
-  validation. Suite is now 44 tests (was 39).
+  validation.
+- Added `tests/test_win64_abi.py` covering SysV vs Win64 register assignment,
+  shadow space and stack arguments. Suite is now 48 tests (was 39).
 
 ### CI
 - Install the i686, ARM and AArch64 cross compilers so the ABI tests run on

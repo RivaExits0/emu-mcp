@@ -28,8 +28,9 @@ Supported architectures: **x86, x64, arm, arm64**.
 ## Features
 
 - Parse ELF / PE / Mach-O binaries with LIEF and auto-detect architecture.
-- Emulate a single function with arguments passed per calling convention
-  (System V AMD64, ARM64, etc.).
+- Emulate a single function with arguments passed per calling convention:
+  System V AMD64 for ELF/Mach-O x64, Microsoft x64 for PE, cdecl for x86,
+  AAPCS for ARM and AAPCS64 for ARM64.
 - Pre-write memory inputs, read/write memory, stub libc/API calls.
 - Trace executed addresses and memory reads/writes (paginated with limit/offset).
 - Hard limits on instruction count and wall-clock time to prevent runaway emulation.
@@ -193,9 +194,13 @@ called addresses:
 | Architecture | Calling Convention | Status |
 |--------------|-------------------|--------|
 | x86 (32-bit) | cdecl | ✅ |
-| x64 (64-bit) | System V AMD64 | ✅ |
+| x64 ELF / Mach-O | System V AMD64 | ✅ |
+| x64 PE (Windows) | Microsoft x64 (rcx/rdx/r8/r9, shadow space) | ✅ |
 | ARM (32-bit) | AAPCS | ✅ |
 | ARM64 (AArch64) | AAPCS64 | ✅ |
+
+The convention is selected automatically from the binary format; `emu_load`
+reports it in the `abi` field.
 
 ---
 
@@ -295,8 +300,8 @@ Every tool call is bounded so a bad input cannot hang the server:
 
 - No real syscall emulation; unknown calls stop execution.
 - No filesystem or network access inside the emulator.
-- Floating-point support is limited to XMM register stubs.
-- Stack alignment follows System V AMD64 ABI; other ABIs may need adjustment.
+- Floating-point support is limited to XMM/SIMD argument registers.
+- x86 uses cdecl; stdcall/fastcall are not selected automatically.
 
 ---
 
