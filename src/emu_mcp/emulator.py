@@ -540,8 +540,14 @@ class EmuSession:
                     core_idx += 1
                 else:
                     stack_slots.append((4, 4, self._to_bytes(value, 4)))
-        # AAPCS wants an 8 byte aligned SP at a public interface.
-        total = sum(s[0] for s in stack_slots)
+        # AAPCS wants an 8 byte aligned SP at a public interface. Account for
+        # per-slot alignment when sizing the stack so slots never overflow.
+        total = 0
+        for size, align, _ in stack_slots:
+            total = (total + align - 1) & ~(align - 1)
+            total += size
+        if total == 0:
+            total = 8
         base = self._stack_base(total, 8, 0)
         off = base
         for size, align, data in stack_slots:
