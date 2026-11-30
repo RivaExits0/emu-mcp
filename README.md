@@ -1,6 +1,7 @@
 # emu-mcp
 
 [![CI](https://github.com/RivaExits0/emu-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/RivaExits0/emu-mcp/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/RivaExits0/emu-mcp?label=v0.1.1)](https://github.com/RivaExits0/emu-mcp/releases/tag/v0.1.1)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 
@@ -14,6 +15,14 @@ or network are emulated; unknown calls stop execution and report their address.
 > edilmez; bilinmeyen çağrılar durdurulur ve adresi raporlanır.
 
 ---
+
+## ✨ What's New in v0.1.1
+
+- 🪟 **Microsoft x64 (PE) calling convention**: rcx/rdx/r8/r9 + xmm0..xmm3, 32-byte shadow space
+- ⚡ **AVX/VEX support**: AVX-compiled binaries (GCC 15) now emulate correctly
+- 🛡 **Input limits**: bounded `max_insns`, `timeout_ms`, args, trace pages
+- 🧪 **48 tests** (Linux + Windows, Python 3.10–3.12)
+- 📋 **Lint & type checks** (ruff + mypy) in CI
 
 ## Why
 
