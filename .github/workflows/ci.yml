@@ -28,7 +28,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-x86-64-linux-gnu binutils
+          sudo apt-get install -y \
+            gcc-x86-64-linux-gnu binutils \
+            gcc-i686-linux-gnu gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf \
+            binutils-i686-linux-gnu binutils-aarch64-linux-gnu \
+            binutils-arm-linux-gnueabihf
 
       - name: Install Python dependencies
         run: |

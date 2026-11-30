@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-11-30
+
+### Fixed
+- Reject negative `func_addr` values instead of silently masking them into the
+  address space.
+- Enforce upper bounds for `max_insns` (10,000,000) and `timeout_ms`
+  (60,000 ms); previously only the minimum was checked, so a single tool call
+  could run effectively unbounded.
+- Cap the number of emulated arguments at 64.
+- Cap `emu_trace` `limit` at 10,000 addresses per page.
+- Document the limits in the README and tool table.
+
+### Tests
+- Added `tests/test_limits.py` covering emulator-level and MCP-level boundary
+  validation. Suite is now 44 tests (was 39).
+
+### CI
+- Install the i686, ARM and AArch64 cross compilers so the ABI tests run on
+  Linux instead of being skipped.
+
 ## [0.1.0] - 2026-11-14
 
 ### Added

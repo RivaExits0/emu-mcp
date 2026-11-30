@@ -1,6 +1,6 @@
 [project]
 name = "emu-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "MCP server for isolated function emulation with Unicorn"
 readme = "README.md"
 requires-python = ">=3.10"

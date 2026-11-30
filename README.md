@@ -119,8 +119,8 @@ Add to `opencode.json`:
 | Tool | Description | When to call |
 |------|-------------|--------------|
 | `emu_load(path, arch=None)` | Parse a binary and map its segments into Unicorn memory. | First, before any emulation. |
-| `emu_run(func_addr, args=[], mem_inputs={}, max_insns=100000)` | Emulate one function, return value + registers. | After `emu_load`. |
-| `emu_trace(func_addr, args=[], mem_inputs={}, limit=50, offset=0)` | Trace addresses and memory access (paginated). | After `emu_run` to see execution flow. |
+| `emu_run(func_addr, args=[], mem_inputs={}, max_insns=100000, timeout_ms=5000)` | Emulate one function, return value + registers. | After `emu_load`. |
+| `emu_trace(func_addr, args=[], mem_inputs={}, limit=50, offset=0, max_insns=100000, timeout_ms=5000)` | Trace addresses and memory access (paginated). | After `emu_run` to see execution flow. |
 | `emu_read_mem(addr, length, fmt="hex"|"ascii")` | Read up to 4096 bytes from emulated memory. | To inspect memory after emulation. |
 | `emu_write_mem(addr, data_hex)` | Write hex data to emulated memory. | To set up inputs before `emu_run`. |
 | `emu_hook_call(addr, return_value, name=None)` | Stub a call (malloc, strlen, …) with a fixed return value. | To avoid calling unsupported libc functions. |
@@ -260,8 +260,22 @@ src/emu_mcp/
 ## Pagination (`limit` / `offset`)
 
 `emu_trace` supports `limit` and `offset` for long trace lists:
-- `limit`: maximum number of trace lines to return (default 50)
+- `limit`: maximum number of trace lines to return (default 50, max 10,000)
 - `offset`: number of trace lines to skip (default 0)
+
+## Limits
+
+Every tool call is bounded so a bad input cannot hang the server:
+
+| Limit | Value |
+|-------|-------|
+| `max_insns` | 1 .. 10,000,000 (default 100,000) |
+| `timeout_ms` | 1 .. 60,000 (default 5,000) |
+| `args` | at most 64 values |
+| `emu_trace` `limit` | 1 .. 10,000 (default 50) |
+| `emu_read_mem` `length` | 0 .. 4096 |
+| `emu_write_mem` data | 1 .. 65,536 bytes |
+| `mem_inputs` total | 1 MiB |
 
 ---
 
@@ -269,8 +283,11 @@ src/emu_mcp/
 
 - No syscalls, filesystem, or network are emulated.
 - Unknown calls stop execution and report their address.
-- Instruction count and wall-clock timeouts prevent runaway emulation.
+- Instruction count (`max_insns`) and wall-clock timeouts are bounded and
+  validated before execution.
 - Memory is isolated per session; `emu_reset` clears state.
+- Inputs are validated at the MCP boundary (`func_addr`, argument count, trace
+  page size); invalid values return `error: ...` without starting emulation.
 
 ---
 
@@ -293,13 +310,13 @@ src/emu_mcp/
 
 ## 📦 Release
 
-- **Latest:** [v0.1.0](https://github.com/RivaExits0/emu-mcp/releases/tag/v0.1.0)
-- **Install from release:** `pip install git+https://github.com/RivaExits0/emu-mcp.git@v0.1.0`
+- **Latest:** [v0.1.1](https://github.com/RivaExits0/emu-mcp/releases/tag/v0.1.1)
+- **Install from release:** `pip install git+https://github.com/RivaExits0/emu-mcp.git@v0.1.1`
 
 ### Create Release
 ```bash
-git tag -a v0.1.0 -m "emu-mcp v0.1.0: Initial release"
-git push origin v0.1.0
+git tag -a v0.1.1 -m "emu-mcp v0.1.1: Bounded tool inputs"
+git push origin v0.1.1
 ```
 
 ---

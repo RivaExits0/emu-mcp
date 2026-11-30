@@ -36,6 +36,10 @@ MAX_WRITE = 65536
 MAX_MEM_INPUT = 1 << 20
 MAX_TRACE_ADDRS = 200000
 MAX_TRACE_MEM = 1000
+MAX_TRACE_PAGE = 10_000
+MAX_INSNS_LIMIT = 10_000_000
+MAX_TIMEOUT_MS = 60_000
+MAX_ARGS = 64
 DEFAULT_MAX_INSNS = 100000
 DEFAULT_TIMEOUT_MS = 5000
 
@@ -629,11 +633,19 @@ class EmuSession:
         if self.loaded is None:
             raise RuntimeError("no binary loaded; call emu_load first")
         func_addr = self._to_int(func_addr)
+        if func_addr < 0:
+            raise ValueError("func_addr must be >= 0")
         if max_insns < 1:
             raise ValueError("max_insns must be >= 1")
+        if max_insns > MAX_INSNS_LIMIT:
+            raise ValueError(f"max_insns must be <= {MAX_INSNS_LIMIT}")
         if timeout_ms < 1:
             raise ValueError("timeout_ms must be >= 1")
+        if timeout_ms > MAX_TIMEOUT_MS:
+            raise ValueError(f"timeout_ms must be <= {MAX_TIMEOUT_MS}")
         args = args or []
+        if len(args) > MAX_ARGS:
+            raise ValueError(f"at most {MAX_ARGS} arguments are supported")
         mem_inputs = mem_inputs or {}
 
         self.trace_enabled = trace
@@ -717,6 +729,8 @@ class EmuSession:
               max_insns=DEFAULT_MAX_INSNS, timeout_ms=DEFAULT_TIMEOUT_MS):
         if limit < 1:
             raise ValueError("limit must be >= 1")
+        if limit > MAX_TRACE_PAGE:
+            raise ValueError(f"limit must be <= {MAX_TRACE_PAGE}")
         if offset < 0:
             raise ValueError("offset must be >= 0")
         self.trace_limit = limit
