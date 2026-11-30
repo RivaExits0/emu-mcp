@@ -1,5 +1,11 @@
-import os, shutil, subprocess, sys, struct
+import os
+import shutil
+import struct
+import subprocess
+import sys
+
 import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from emu_mcp.emulator import SESSION
@@ -40,11 +46,13 @@ def main():
     mul_addr = nm("mul")
     add2_addr = nm("add2")
     apply_addr = nm("apply_op")
-    SESSION.reset(); SESSION.load(BIN)
+    SESSION.reset()
+    SESSION.load(BIN)
     r = SESSION.run(apply_addr, args=[mul_addr, 6, 7])
     print("apply_op(mul,6,7)=", r["return_value"])
     assert r["return_value"] == 42
-    SESSION.reset(); SESSION.load(BIN)
+    SESSION.reset()
+    SESSION.load(BIN)
     r = SESSION.run(apply_addr, args=[add2_addr, 6, 7])
     print("apply_op(add2,6,7)=", r["return_value"])
     assert r["return_value"] == 13
@@ -55,7 +63,8 @@ def main():
     assert r["return_value"] == 36
 
     # 4. struct by pointer
-    SESSION.reset(); SESSION.load(BIN)
+    SESSION.reset()
+    SESSION.load(BIN)
     pt_addr = 0x500000
     SESSION.write_mem(pt_addr, struct.pack("<qq", 3, 4).hex())
     r = SESSION.run(nm("dist2"), args=[pt_addr])
@@ -63,7 +72,8 @@ def main():
     assert r["return_value"] == 25
 
     # 5. in-place memory
-    SESSION.reset(); SESSION.load(BIN)
+    SESSION.reset()
+    SESSION.load(BIN)
     buf = 0x600000
     SESSION.write_mem(buf, "0102030405")
     r = SESSION.run(nm("reverse_bytes"), args=[buf, 5])
@@ -76,14 +86,15 @@ def main():
     assert r["return_value"] == 10 + 120 + 36
 
     # 7. libc hook strcmp
-    SESSION.reset(); SESSION.load(BIN)
+    SESSION.reset()
+    SESSION.load(BIN)
     SESSION.hook_call(0x401040, 0, "strcmp")  # 0 means equal
     r = SESSION.run(nm("check_str"), args=[0x700000])
     # write "SECRET" somewhere
-    SESSION2 = None
     print("check_str (hooked strcmp=0)=", r["return_value"])
     # re-run with different hook value (nonzero => not equal)
-    SESSION.reset(); SESSION.load(BIN)
+    SESSION.reset()
+    SESSION.load(BIN)
     SESSION.hook_call(0x401040, 5, "strcmp")
     SESSION.write_mem(0x700000, "53454352455400")  # SECRET\0
     r = SESSION.run(nm("check_str"), args=[0x700000])
@@ -91,7 +102,8 @@ def main():
     assert r["return_value"] == 0
 
     # 9. global state across runs? each run rebuilds engine => globals reset to initial (0)
-    SESSION.reset(); SESSION.load(BIN)
+    SESSION.reset()
+    SESSION.load(BIN)
     r = SESSION.run(nm("inc_global"), args=[])
     print("inc_global 1st=", r["return_value"])
     assert r["return_value"] == 1
@@ -101,7 +113,8 @@ def main():
     assert r["return_value"] == 1
 
     # 10. find_byte
-    SESSION.reset(); SESSION.load(BIN)
+    SESSION.reset()
+    SESSION.load(BIN)
     buf = 0x500000
     SESSION.write_mem(buf, "001122334455")
     r = SESSION.run(nm("find_byte"), args=[buf, 6, 0x33])
@@ -112,24 +125,28 @@ def main():
     assert r["return_value"] == 0xFFFFFFFF
 
     # 11. instruction limit on recursion bomb
-    SESSION.reset(); SESSION.load(BIN)
+    SESSION.reset()
+    SESSION.load(BIN)
     r = SESSION.run(nm("factorial"), args=[1000], max_insns=500)
     print("factorial(1000) with limit 500 =>", r["stop_reason"], r["instruction_count"])
     assert r["stop_reason"] == "instruction limit exceeded"
 
     # 12. unmapped indirect call via corrupted function pointer
-    SESSION.reset(); SESSION.load(BIN)
+    SESSION.reset()
+    SESSION.load(BIN)
     r = SESSION.run(nm("apply_op"), args=[0xDEADBEEF, 1, 2])
     print("apply_op(bad ptr) =>", r["stop_reason"])
     assert "unmapped" in r["stop_reason"]
 
     # 13. floating point via xmm registers
-    SESSION.reset(); SESSION.load(BIN)
+    SESSION.reset()
+    SESSION.load(BIN)
     r = SESSION.run(nm("fadd"), args=[2.5, 3.25])
     val = struct.unpack("<d", struct.pack("<Q", r["registers"]["xmm0"]))[0]
     print("fadd(2.5,3.25)=", val)
     assert abs(val - 5.75) < 1e-9
-    SESSION.reset(); SESSION.load(BIN)
+    SESSION.reset()
+    SESSION.load(BIN)
     r = SESSION.run(nm("fsquare"), args=[4.0])
     val = struct.unpack("<d", struct.pack("<Q", r["registers"]["xmm0"]))[0]
     print("fsquare(4.0)=", val)
