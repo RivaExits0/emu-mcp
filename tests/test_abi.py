@@ -7,13 +7,14 @@ toolchain is not installed.
 
 import os
 import struct
+import sys
 
 import pytest
-import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
-from common import ROOT, TESTS, TOOLCHAIN, build, have
+from common import TESTS, TOOLCHAIN, build, have
+
 from emu_mcp.emulator import SESSION
 
 ARCHES = ["x64", "x86", "arm64", "arm"]

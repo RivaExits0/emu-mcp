@@ -7,19 +7,24 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from unicorn import (
-    Uc,
-    UC_ARCH_X86, UC_MODE_16, UC_MODE_32, UC_MODE_64,
-    UC_ARCH_ARM, UC_MODE_ARM, UC_MODE_THUMB,
-    UC_ARCH_ARM64,
-    UC_PROT_ALL, UC_PROT_READ, UC_PROT_WRITE, UC_PROT_EXEC,
-    UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_HOOK_INTR,
-    UC_ERR_OK,
-)
 import capstone
+from unicorn import (
+    UC_ARCH_ARM,
+    UC_ARCH_ARM64,
+    UC_ARCH_X86,
+    UC_HOOK_CODE,
+    UC_HOOK_INTR,
+    UC_HOOK_MEM_READ,
+    UC_HOOK_MEM_WRITE,
+    UC_MODE_32,
+    UC_MODE_64,
+    UC_MODE_ARM,
+    UC_MODE_THUMB,
+    UC_PROT_ALL,
+    Uc,
+)
 
 from emu_mcp.loader import LoadedBinary, load_binary
-
 
 PAGE = 0x1000
 STACK_BASE = 0x70000000
@@ -663,7 +668,7 @@ class EmuSession:
             data = uc.mem_read(addr, 4)
         except Exception:
             return False
-        from capstone import Cs, CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_THUMB
+        from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_THUMB, Cs
         md_arm = Cs(CS_ARCH_ARM, CS_MODE_ARM)
         md_thumb = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
         arm_insns = list(md_arm.disasm(data, addr))
@@ -813,11 +818,391 @@ class EmuSession:
             lines.append(f"  ... ({self.trace_write_count} total)")
         return "\n".join(lines)
 
+    # VEX (AVX) opcodes handled by the skip-and-compute workaround below.
+    _VEX_SKIP_MNEMONICS = {
+        "vaddss", "vaddsd", "vaddps", "vaddpd",
+        "vsubss", "vsubsd", "vsubps", "vsubpd",
+        "vmulss", "vmulsd", "vmulps", "vmulpd",
+        "vdivss", "vdivsd", "vdivps", "vdivpd",
+        "vminss", "vminsd", "vminps", "vminpd",
+        "vmaxss", "vmaxsd", "vmaxps", "vmaxpd",
+        "vsqrtss", "vsqrtsd", "vsqrtps", "vsqrtpd",
+        "vandps", "vandpd", "vandnps", "vandnpd",
+        "vorps", "vorpd", "vxorps", "vxorpd",
+        "vmovss", "vmovsd",
+    }
+
+    def _capstone_reg_to_uc(self, reg):
+        import capstone.x86 as cx
+        import unicorn.x86_const as C
+        if 122 <= reg <= 137:
+            return getattr(C, f"UC_X86_REG_XMM{reg - 122}")
+        mapping = {
+            cx.X86_REG_RAX: C.UC_X86_REG_RAX, cx.X86_REG_RCX: C.UC_X86_REG_RCX,
+            cx.X86_REG_RDX: C.UC_X86_REG_RDX, cx.X86_REG_RBX: C.UC_X86_REG_RBX,
+            cx.X86_REG_RSP: C.UC_X86_REG_RSP, cx.X86_REG_RBP: C.UC_X86_REG_RBP,
+            cx.X86_REG_RSI: C.UC_X86_REG_RSI, cx.X86_REG_RDI: C.UC_X86_REG_RDI,
+            cx.X86_REG_R8: C.UC_X86_REG_R8, cx.X86_REG_R9: C.UC_X86_REG_R9,
+            cx.X86_REG_R10: C.UC_X86_REG_R10, cx.X86_REG_R11: C.UC_X86_REG_R11,
+            cx.X86_REG_R12: C.UC_X86_REG_R12, cx.X86_REG_R13: C.UC_X86_REG_R13,
+            cx.X86_REG_R14: C.UC_X86_REG_R14, cx.X86_REG_R15: C.UC_X86_REG_R15,
+            cx.X86_REG_RIP: None,
+        }
+        return mapping.get(reg)
+
+    def _vex_mem_addr(self, uc, mem_op, rip, insn_len):
+        mem = mem_op.mem
+        addr = mem.disp
+        base = mem.base
+        index = mem.index
+        scale = mem.scale or 1
+        if base == 41:  # RIP-relative (capstone X86_REG_RIP)
+            addr += rip + insn_len
+        elif base != 0:
+            r = self._capstone_reg_to_uc(base)
+            if r is not None:
+                addr += uc.reg_read(r)
+        if index != 0:
+            r = self._capstone_reg_to_uc(index)
+            if r is not None:
+                addr += uc.reg_read(r) * scale
+        return addr
+
+    def _vex_read_xmm(self, uc, idx):
+        import unicorn.x86_const as C
+        return uc.reg_read(getattr(C, f"UC_X86_REG_XMM{idx}"))
+
+    def _vex_write_xmm(self, uc, idx, value):
+        import unicorn.x86_const as C
+        uc.reg_write(getattr(C, f"UC_X86_REG_XMM{idx}"), value & ((1 << 128) - 1))
+
+    def _vex_try_skip(self, uc, address):
+        # Returns True if the instruction was handled (RIP advanced) and Unicorn
+        # should not execute it. Only handles VEX-encoded instructions.
+        if self.arch not in ("x86", "x64"):
+            return False
+        try:
+            code = uc.mem_read(address, 15)
+        except Exception:
+            return False
+        if len(code) < 3 or code[0] not in (0xC4, 0xC5):
+            return False
+        md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+        md.detail = True
+        insns = list(md.disasm(code, address))
+        if not insns:
+            return False
+        ins = insns[0]
+        if ins.mnemonic not in self._VEX_SKIP_MNEMONICS:
+            return False
+        ops = ins.operands
+        if len(ops) < 2:
+            return False
+        # dst is operands[0] (register)
+        if ops[0].type != 1:
+            return False
+        dst_idx = ops[0].reg - 122
+        if not (0 <= dst_idx < 16):
+            return False
+        # src1 (vvvv) is operands[1] (register)
+        if ops[1].type != 1:
+            return False
+        src1_idx = ops[1].reg - 122
+        if not (0 <= src1_idx < 16):
+            return False
+
+        mnem = ins.mnemonic
+        single = mnem.endswith("ss") or mnem.endswith("sd")
+        packed_single = mnem.endswith("ps")
+        packed_double = mnem.endswith("pd")
+        is_logical = mnem in ("vandps", "vandpd", "vandnps", "vandnpd",
+                              "vorps", "vorpd", "vxorps", "vxorpd")
+        is_move = mnem in ("vmovss", "vmovsd")
+        is_sqrt = "sqrt" in mnem
+
+        # Resolve src2.
+        src2_op = ops[2] if len(ops) >= 3 else None
+        # For sqrt (unary), src2 is operands[1] (the input); src1 is the merge.
+        if is_sqrt:
+            # operands: dst, src1(merge), src2(input)
+            if src2_op is None or len(ops) < 3:
+                return False
+            input_op = ops[2]
+        else:
+            input_op = src2_op if src2_op is not None else ops[1]
+
+        # Read src1 (vvvv) full 128-bit value.
+        src1_val = self._vex_read_xmm(uc, src1_idx)
+        # Read src2 (rm) value.
+        if input_op.type == 1:
+            src2_idx = input_op.reg - 122
+            if not (0 <= src2_idx < 16):
+                return False
+            src2_val = self._vex_read_xmm(uc, src2_idx)
+            src2_is_mem = False
+        elif input_op.type == 3:
+            addr = self._vex_mem_addr(uc, input_op, address, ins.size)
+            nbytes = input_op.size
+            if nbytes not in (4, 8, 16):
+                nbytes = 8 if (mnem.endswith("sd") or mnem.endswith("pd")) else 4
+            try:
+                data = uc.mem_read(addr, nbytes)
+            except Exception:
+                return False
+            if mnem.endswith("sd") or mnem.endswith("pd"):
+                if nbytes < 8:
+                    data = data + b"\x00" * (8 - nbytes)
+                src2_val = struct.unpack("<Q", data[:8])[0]
+                # store as a 64-bit double bits; for memory we keep as bits
+                src2_is_mem = True
+                src2_mem_bits = src2_val
+            else:
+                if nbytes < 4:
+                    data = data + b"\x00" * (4 - nbytes)
+                src2_val = struct.unpack("<I", data[:4])[0]
+                src2_is_mem = True
+                src2_mem_bits = src2_val
+        else:
+            return False
+
+        # Now compute the result.
+        import math
+        import struct as _st
+
+        def bits_to_f64(b):
+            return _st.unpack("<d", _st.pack("<Q", b & 0xFFFFFFFFFFFFFFFF))[0]
+
+        def f64_to_bits(f):
+            return _st.unpack("<Q", _st.pack("<d", f))[0]
+
+        def bits_to_f32(b):
+            return _st.unpack("<f", _st.pack("<I", b & 0xFFFFFFFF))[0]
+
+        def f32_to_bits(f):
+            return _st.unpack("<I", _st.pack("<f", f))[0]
+
+        # Logical ops: operate on full 128-bit value (bitwise).
+        if is_logical:
+            src1_128 = src1_val
+            if input_op.type == 1:
+                src2_128 = src2_val
+            else:
+                # memory: read 16 bytes
+                addr = self._vex_mem_addr(uc, input_op, address, ins.size)
+                data = uc.mem_read(addr, 16)
+                src2_128 = int.from_bytes(data, "little")
+            if "andn" in mnem:
+                result_128 = (~src1_128) & src2_128 & ((1 << 128) - 1)
+            elif mnem.startswith("vand"):
+                result_128 = src1_128 & src2_128
+            elif mnem.startswith("vor"):
+                result_128 = src1_128 | src2_128
+            elif mnem.startswith("vxor"):
+                result_128 = src1_128 ^ src2_128
+            else:
+                return False
+            self._vex_write_xmm(uc, dst_idx, result_128)
+            uc.reg_write(self._pc_reg(uc), address + ins.size)
+            return True
+
+        # Move ops.
+        if is_move:
+            # dst[low] = src2[low], upper from src1 (merge).
+            if mnem in ("vmovsd",):
+                if input_op.type == 1:
+                    low = src2_val & 0xFFFFFFFFFFFFFFFF
+                else:
+                    low = src2_mem_bits if src2_is_mem else src2_val
+                upper = (src1_val >> 64) & 0xFFFFFFFFFFFFFFFF
+                result_128 = (upper << 64) | (low & 0xFFFFFFFFFFFFFFFF)
+                self._vex_write_xmm(uc, dst_idx, result_128)
+                uc.reg_write(self._pc_reg(uc), address + ins.size)
+                return True
+            if mnem in ("vmovss",):
+                if input_op.type == 1:
+                    low32 = src2_val & 0xFFFFFFFF
+                else:
+                    low32 = src2_mem_bits & 0xFFFFFFFF
+                upper = src1_val & ~0xFFFFFFFF
+                result_128 = upper | low32
+                self._vex_write_xmm(uc, dst_idx, result_128)
+                uc.reg_write(self._pc_reg(uc), address + ins.size)
+                return True
+            return False
+
+        # Arithmetic ops.
+        if single:
+            # ss or sd
+            is_double = mnem.endswith("sd")
+            if is_double:
+                a = bits_to_f64(src1_val & 0xFFFFFFFFFFFFFFFF) if False else None
+                # src1 is merge (upper bits), value is src2.
+                if input_op.type == 1:
+                    src2_f = bits_to_f64(src2_val & 0xFFFFFFFFFFFFFFFF)
+                else:
+                    src2_f = bits_to_f64(src2_mem_bits)
+                src1_f = bits_to_f64(src1_val & 0xFFFFFFFFFFFFFFFF)
+                if is_sqrt:
+                    try:
+                        res_f = math.sqrt(src2_f)
+                    except ValueError:
+                        res_f = float("nan")
+                elif mnem.startswith("vadd"):
+                    res_f = src1_f + src2_f
+                elif mnem.startswith("vsub"):
+                    res_f = src1_f - src2_f
+                elif mnem.startswith("vmul"):
+                    res_f = src1_f * src2_f
+                elif mnem.startswith("vdiv"):
+                    res_f = src1_f / src2_f
+                elif mnem.startswith("vmin"):
+                    res_f = src1_f if src1_f <= src2_f else src2_f
+                elif mnem.startswith("vmax"):
+                    res_f = src1_f if src1_f >= src2_f else src2_f
+                else:
+                    return False
+                # preserve upper 64 bits from src1 (merge).
+                upper = (src1_val >> 64) & 0xFFFFFFFFFFFFFFFF
+                result_128 = (upper << 64) | (f64_to_bits(res_f) & 0xFFFFFFFFFFFFFFFF)
+                self._vex_write_xmm(uc, dst_idx, result_128)
+                uc.reg_write(self._pc_reg(uc), address + ins.size)
+                return True
+            else:
+                # ss: 32-bit float
+                if input_op.type == 1:
+                    src2_f = bits_to_f32(src2_val & 0xFFFFFFFF)
+                else:
+                    src2_f = bits_to_f32(src2_mem_bits & 0xFFFFFFFF)
+                src1_f = bits_to_f32(src1_val & 0xFFFFFFFF)
+                if is_sqrt:
+                    try:
+                        res_f = math.sqrt(src2_f)
+                    except ValueError:
+                        res_f = float("nan")
+                elif mnem.startswith("vadd"):
+                    res_f = src1_f + src2_f
+                elif mnem.startswith("vsub"):
+                    res_f = src1_f - src2_f
+                elif mnem.startswith("vmul"):
+                    res_f = src1_f * src2_f
+                elif mnem.startswith("vdiv"):
+                    res_f = src1_f / src2_f
+                elif mnem.startswith("vmin"):
+                    res_f = src1_f if src1_f <= src2_f else src2_f
+                elif mnem.startswith("vmax"):
+                    res_f = src1_f if src1_f >= src2_f else src2_f
+                else:
+                    return False
+                upper = src1_val & ~0xFFFFFFFF
+                result_128 = upper | (f32_to_bits(res_f) & 0xFFFFFFFF)
+                self._vex_write_xmm(uc, dst_idx, result_128)
+                uc.reg_write(self._pc_reg(uc), address + ins.size)
+                return True
+
+        # Packed double (pd): 2 elements.
+        if packed_double:
+            if input_op.type == 1:
+                src2_low = src2_val & 0xFFFFFFFFFFFFFFFF
+                src2_high = (src2_val >> 64) & 0xFFFFFFFFFFFFFFFF
+            else:
+                addr = self._vex_mem_addr(uc, input_op, address, ins.size)
+                data = uc.mem_read(addr, 16)
+                src2_low = struct.unpack("<Q", data[:8])[0]
+                src2_high = struct.unpack("<Q", data[8:16])[0]
+            src1_low = src1_val & 0xFFFFFFFFFFFFFFFF
+            src1_high = (src1_val >> 64) & 0xFFFFFFFFFFFFFFFF
+
+            def op_f(a, b):
+                fa = bits_to_f64(a)
+                fb = bits_to_f64(b)
+                if is_sqrt:
+                    try:
+                        return f64_to_bits(math.sqrt(fb))
+                    except ValueError:
+                        return f64_to_bits(float("nan"))
+                if mnem.startswith("vadd"):
+                    return f64_to_bits(fa + fb)
+                if mnem.startswith("vsub"):
+                    return f64_to_bits(fa - fb)
+                if mnem.startswith("vmul"):
+                    return f64_to_bits(fa * fb)
+                if mnem.startswith("vdiv"):
+                    return f64_to_bits(fa / fb)
+                if mnem.startswith("vmin"):
+                    return f64_to_bits(fa if fa <= fb else fb)
+                if mnem.startswith("vmax"):
+                    return f64_to_bits(fa if fa >= fb else fb)
+                return None
+
+            # For packed ops, src1 and src2 are the two operands (Intel: dst=src1 op src2).
+            # Intel: VADDPD dst, src1, src2 -> dst = src1 + src2 (per element).
+            res_low = op_f(src1_low, src2_low)
+            res_high = op_f(src1_high, src2_high)
+            # Preserve? For packed ops, the whole 128 bits are overwritten (no merge).
+            result_128 = (res_high << 64) | (res_low & 0xFFFFFFFFFFFFFFFF)
+            self._vex_write_xmm(uc, dst_idx, result_128)
+            uc.reg_write(self._pc_reg(uc), address + ins.size)
+            return True
+
+        # Packed single (ps): 4 floats.
+        if packed_single:
+            if input_op.type == 1:
+                src2_128 = src2_val
+            else:
+                addr = self._vex_mem_addr(uc, input_op, address, ins.size)
+                data = uc.mem_read(addr, 16)
+                src2_128 = int.from_bytes(data, "little")
+            src1_128 = src1_val
+            res = 0
+            for i in range(4):
+                a = bits_to_f32((src1_128 >> (32 * i)) & 0xFFFFFFFF)
+                b = bits_to_f32((src2_128 >> (32 * i)) & 0xFFFFFFFF)
+                if is_sqrt:
+                    try:
+                        r = math.sqrt(b)
+                    except ValueError:
+                        r = float("nan")
+                elif mnem.startswith("vadd"):
+                    r = a + b
+                elif mnem.startswith("vsub"):
+                    r = a - b
+                elif mnem.startswith("vmul"):
+                    r = a * b
+                elif mnem.startswith("vdiv"):
+                    r = a / b
+                elif mnem.startswith("vmin"):
+                    r = a if a <= b else b
+                elif mnem.startswith("vmax"):
+                    r = a if a >= b else b
+                else:
+                    return False
+                res |= (f32_to_bits(r) & 0xFFFFFFFF) << (32 * i)
+            self._vex_write_xmm(uc, dst_idx, res)
+            uc.reg_write(self._pc_reg(uc), address + ins.size)
+            return True
+
+        return False
+
+    def _pc_reg(self, uc):
+        import unicorn.x86_const as C
+        if self.arch == "x64":
+            return C.UC_X86_REG_RIP
+        return C.UC_X86_REG_EIP
+
     def _install_hooks(self, uc, max_insns, timeout_ms, trace):
-        regs = self._reg_constants()
         deadline = time.time() + timeout_ms / 1000.0
         # code hook
         def code_hook(uc, address, size, user_data):
+            if self._vex_try_skip(uc, address):
+                self.insn_count += 1
+                if self.insn_count > max_insns:
+                    self.stop_reason = "instruction limit exceeded"
+                    uc.emu_stop()
+                    return
+                if address == SENTINEL:
+                    self.stop_reason = "returned"
+                    uc.emu_stop()
+                return
             self.insn_count += 1
             if trace and len(self.trace_code) < MAX_TRACE_ADDRS:
                 self.trace_code.append(address)

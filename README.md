@@ -44,14 +44,11 @@ Supported architectures: **x86, x64, arm, arm64**.
 
 ## Install
 
-### From PyPI (when published)
-```bash
-pip install emu-mcp
-```
+emu-mcp is distributed from GitHub; it is not published on PyPI.
 
-### From GitHub
+### From GitHub (pinned release)
 ```bash
-pip install git+https://github.com/RivaExits0/emu-mcp.git
+pip install "emu-mcp @ git+https://github.com/RivaExits0/emu-mcp.git@v0.1.1"
 ```
 
 ### From Source

@@ -254,7 +254,7 @@ def load_binary(path: str, arch: str | None = None) -> LoadedBinary:
         segments = _segments_pe(binary, path)
         symbols = {}
         arm_modes = []
-        imagebase = binary.optional_header.imagebase
+        imagebase = binary.optional_header.imagebase  # type: ignore[union-attr]
     else:
         detected = _detect_arch_macho(binary)
         segments = _segments_macho(binary, path)

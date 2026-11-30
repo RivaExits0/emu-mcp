@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cap the number of emulated arguments at 64.
 - Cap `emu_trace` `limit` at 10,000 addresses per page.
 - Document the limits in the README and tool table.
+- Work around a Unicorn 2.x bug in VEX-encoded (AVX) 3-operand FP
+  instructions, which previously returned wrong results for binaries built
+  with modern GCC (Ubuntu 26.04 / GCC 15). The emulator now skips and
+  computes these instructions itself.
 
 ### Added
 - Microsoft x64 calling convention for PE binaries: positional

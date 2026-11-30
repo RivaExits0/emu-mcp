@@ -11,7 +11,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
-from emu_mcp.emulator import EmuSession, SENTINEL  # noqa: E402
+from emu_mcp.emulator import SENTINEL, EmuSession  # noqa: E402
 from emu_mcp.loader import LoadedBinary  # noqa: E402
 
 

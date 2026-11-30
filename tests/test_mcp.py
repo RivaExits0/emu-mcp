@@ -19,7 +19,7 @@ TESTS = os.path.join(ROOT, "tests")
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from common import build, have  # noqa: E402
+from common import build  # noqa: E402
 
 try:  # mcp >= 2
     from mcp import ClientSession, StdioServerParameters

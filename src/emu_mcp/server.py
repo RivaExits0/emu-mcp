@@ -6,7 +6,7 @@ import json
 from typing import Any, Dict, Optional
 
 try:  # mcp v1
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.fastmcp import FastMCP  # type: ignore[attr-defined]
 except Exception:  # mcp v2 renamed FastMCP to MCPServer
     from mcp.server.mcpserver import MCPServer as FastMCP
 
