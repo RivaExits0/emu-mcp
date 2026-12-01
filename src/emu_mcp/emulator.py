@@ -152,9 +152,22 @@ class EmuSession:
     def _page_align_down(self, a):
         return a & ~(PAGE - 1)
 
+    def _validate_address_range(self, addr: int, size: int = 1) -> None:
+        """Reject addresses outside the address space of the emulated CPU."""
+        if addr < 0:
+            raise ValueError(f"address must be >= 0 (got {addr})")
+        if size < 0:
+            raise ValueError(f"size must be >= 0 (got {size})")
+        bits = 32 if self.arch in ("x86", "arm") else 64
+        if addr + size > 1 << bits:
+            raise ValueError(
+                f"address range 0x{addr:x}..0x{addr + size - 1:x} exceeds {bits}-bit address space"
+            )
+
     def _map_region(self, uc, base, size, data=None, prot=UC_PROT_ALL):
         if size <= 0:
             return
+        self._validate_address_range(base, size)
         aligned = self._page_align_down(base)
         end = base + size
         aligned_end = (end + PAGE - 1) & ~(PAGE - 1)
@@ -596,6 +609,7 @@ class EmuSession:
 
     def add_stub(self, addr, return_value, name=None):
         addr = self._to_int(addr)
+        self._validate_address_range(addr)
         if isinstance(return_value, float):
             rv = self._double_bits(return_value)
             is_float = True
@@ -1290,11 +1304,12 @@ class EmuSession:
             raise ValueError("fmt must be 'hex' or 'ascii'")
         if length == 0:
             return ""
+        addr = self._to_int(addr)
+        self._validate_address_range(addr, length)
         if self.uc is None:
             if self.loaded is None:
                 raise RuntimeError("no session; call emu_load first")
             self.uc = self._build_engine()
-        addr = self._to_int(addr)
         try:
             data = self.uc.mem_read(addr, length)
         except Exception as e:
@@ -1310,11 +1325,12 @@ class EmuSession:
             raise ValueError("data_hex is empty")
         if len(data) > MAX_WRITE:
             raise ValueError(f"write exceeds the {MAX_WRITE} byte limit")
+        addr = self._to_int(addr)
+        self._validate_address_range(addr, len(data))
         if self.uc is None:
             if self.loaded is None:
                 raise RuntimeError("no session; call emu_load first")
             self.uc = self._build_engine()
-        addr = self._to_int(addr)
         # map if needed
         try:
             self._map_region(self.uc, addr, len(data))

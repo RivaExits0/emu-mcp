@@ -9,7 +9,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from common import TESTS, build, nm_addr  # noqa: E402
 
-from emu_mcp.emulator import MAX_MEM_INPUT, MAX_READ, MAX_WRITE, SENTINEL, SESSION, EmuSession  # noqa: E402
+from emu_mcp.emulator import (  # noqa: E402
+    MAX_MEM_INPUT,
+    MAX_READ,
+    MAX_WRITE,
+    SENTINEL,
+    SESSION,
+    EmuSession,
+)
 
 SAMPLE_BIN = os.path.join(TESTS, "sample_x64")
 HARD_BIN = os.path.join(TESTS, "hardtest_x64")
@@ -100,6 +107,21 @@ def test_read_and_write_limits():
     # reading unmapped memory reports the address
     with pytest.raises(RuntimeError):
         SESSION.read_mem(0x12345678, 4)
+
+
+def test_memory_addresses_stay_within_emulated_address_space():
+    ensure_binaries()
+    SESSION.reset()
+    SESSION.load(SAMPLE_BIN)
+    with pytest.raises(ValueError, match="address must be >= 0"):
+        SESSION.read_mem(-1, 1)
+    with pytest.raises(ValueError, match="address must be >= 0"):
+        SESSION.write_mem(-1, "00")
+    x86 = EmuSession(arch="x86")
+    with pytest.raises(ValueError, match="32-bit address space"):
+        x86.write_mem(0x1_0000_0000, "00")
+    with pytest.raises(ValueError, match="address must be >= 0"):
+        SESSION.hook_call(-1, 0)
 
 
 def test_mem_inputs_limit():
