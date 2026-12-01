@@ -9,10 +9,24 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from common import TESTS, build, nm_addr  # noqa: E402
 
-from emu_mcp.emulator import MAX_MEM_INPUT, MAX_READ, MAX_WRITE, SESSION  # noqa: E402
+from emu_mcp.emulator import MAX_MEM_INPUT, MAX_READ, MAX_WRITE, SENTINEL, SESSION, EmuSession  # noqa: E402
 
 SAMPLE_BIN = os.path.join(TESTS, "sample_x64")
 HARD_BIN = os.path.join(TESTS, "hardtest_x64")
+
+
+class HookOnlyUc:
+    """Small fake Unicorn engine for testing code-hook stop behavior."""
+
+    def __init__(self):
+        self.code_hook = None
+        self.stopped = False
+
+    def hook_add(self, hook_type, callback, **kwargs):
+        self.code_hook = callback
+
+    def emu_stop(self):
+        self.stopped = True
 
 
 def ensure_binaries():
@@ -115,6 +129,17 @@ def test_unmapped_call_is_reported():
     r = SESSION.run(nm_addr(HARD_BIN, "apply_op"), args=[0xDEADBEEF, 1, 2])
     assert "unmapped" in r["stop_reason"], r
     assert r["stop_reason"].endswith("0xdeadbeef"), r
+
+
+def test_thumb_sentinel_is_treated_as_return():
+    """Thumb mode sets LR bit 0, so the synthetic return target is odd."""
+    session = EmuSession(arch="arm")
+    assert session._is_sentinel(SENTINEL | 1)
+    uc = HookOnlyUc()
+    session._install_hooks(uc, max_insns=10, timeout_ms=1000, trace=False)
+    uc.code_hook(uc, SENTINEL | 1, 2, None)
+    assert session.stop_reason == "returned"
+    assert uc.stopped
 
 
 def test_trace_argument_validation():

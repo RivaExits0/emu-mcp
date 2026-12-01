@@ -616,6 +616,10 @@ class EmuSession:
             return (a | 1) == (b | 1)
         return a == b
 
+    def _is_sentinel(self, address: int) -> bool:
+        """Whether an execution address denotes the synthetic return target."""
+        return self._same_addr(address, SENTINEL)
+
     def _apply_stub(self, uc, stub):
         ws = self._word_size()
         regs = self._reg_constants()
@@ -762,7 +766,7 @@ class EmuSession:
                 pc = uc.reg_read(regs[pcname])
             except Exception:
                 pc = 0
-            if pc == SENTINEL:
+            if self._is_sentinel(pc):
                 self.stop_reason = "returned"
             elif pc == 0:
                 # emu_start stops at address 0 without raising an error
@@ -1205,7 +1209,7 @@ class EmuSession:
                     self.stop_reason = "instruction limit exceeded"
                     uc.emu_stop()
                     return
-                if address == SENTINEL:
+                if self._is_sentinel(address):
                     self.stop_reason = "returned"
                     uc.emu_stop()
                 return
@@ -1223,7 +1227,7 @@ class EmuSession:
                 uc.emu_stop()
                 return
             # sentinel
-            if address == SENTINEL:
+            if self._is_sentinel(address):
                 self.stop_reason = "returned"
                 uc.emu_stop()
                 return
