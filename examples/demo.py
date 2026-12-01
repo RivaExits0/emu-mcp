@@ -11,7 +11,6 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "src"))
-from emu_mcp.emulator import SESSION
 
 SAMPLE_C = os.path.join(ROOT, "tests", "sample.c")
 SAMPLE_BIN = os.path.join(ROOT, "tests", "sample_x64")
@@ -38,6 +37,10 @@ def nm_addr(binary, symbol):
 
 
 def main():
+    # Imported after the source-tree path setup above so the demo also works
+    # when the package has not been installed into the environment.
+    from emu_mcp.emulator import SESSION
+
     build(SAMPLE_C, SAMPLE_BIN)
     build(HOOK_C, HOOK_BIN)
 
