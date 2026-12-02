@@ -1,90 +1,88 @@
-# emu-mcp için AI kullanım kılavuzu
+# AI Usage Guide for emu-mcp
 
-Bu dosya, `emu-mcp` üzerinde çalışan bir yapay zekânın hangi durumda hangi aracı kullanacağını, sonuçları nasıl yorumlayacağını ve güvenli çalışma sınırlarını tanımlar. Bu repo bir **fonksiyon düzeyinde native binary emülatörüdür**; APK, core dump, Java/Kotlin, DEX veya PE patcher değildir.
+This file tells an AI agent how to choose and use `emu-mcp`, how to interpret results, and where the safety boundaries are. This repository is a **function-level native binary emulator**; it is not an APK analyzer, crash-dump reader, Java/Kotlin analyzer, or PE patcher.
 
-## 1. Temel görev tanımı
+## 1. Mission
 
-`emu-mcp`, sahibinin veya kullanıcının analiz etmeye yetkili olduğu ELF, PE veya Mach-O binary içindeki tek bir fonksiyonu Unicorn ile kontrollü biçimde emüle eder. Amaç; bilinen argümanlarla dönüş değerini, register durumunu, instruction trace’ini ve bellek değişikliklerini incelemektir.
+`emu-mcp` emulates one function at a time from an authorized ELF, PE, or Mach-O binary using Unicorn. Use it to inspect return values, registers, instruction traces, and memory changes under controlled inputs.
 
-Emülatör tam işletim sistemi/process runtime sağlamaz. Syscall, gerçek dosya sistemi, ağ, GPU, Android framework veya host process erişimi yoktur. Unmapped/unsupported çağrılar gerçek kütüphane çağrısı gibi çalıştırılmaz; emülasyon durur ve stop reason döner.
+It is not a complete operating-system or process runtime. It does not provide real syscalls, filesystem access, network access, GPU access, Android framework behavior, or host-process access. Unmapped or unsupported calls do not become real library calls; emulation stops and returns a stop reason.
 
-## 2. İlk karar: Bu iş emu-mcp’ye uygun mu?
+## 2. Decide whether emu-mcp is appropriate
 
-Önce girdinin formatını ve amacını belirle.
+- Use `emu-mcp` for a native ELF, PE, or Mach-O binary when the question concerns one function’s behavior.
+- Use `henry-mcp` for APK package metadata, SDK levels, permissions, activities, or ABI compatibility. Do not give an APK directly to emu-mcp.
+- If the user provides an extracted native Android `.so` and wants to emulate a function, first use Henry or Forge to verify the library and ABI, then use emu-mcp with only the `.so`.
+- Use `crash-mcp` for ELF core files or Windows minidumps.
+- Use `patchlens` for comparing two PE x64 builds or checking AOB/export signatures.
+- Use `forge-mcp` for APK unpacking/repacking, smali, resources, or workspace mutation.
 
-- ELF, PE veya Mach-O native binary ve belirli bir fonksiyonun davranışı soruluyorsa `emu-mcp` kullan.
-- Kullanıcı Android APK’nın package, SDK, permission, activity veya ABI bilgisini istiyorsa `henry-mcp` kullan. APK’yı emu-mcp’ye verme.
-- APK içinden çıkarılmış gerçek ELF `.so` dosyası ve belirli bir native fonksiyon emülasyonu isteniyorsa önce Henry/Forge ile kütüphaneyi çıkar ve ABI’yi doğrula; sonra emu-mcp’ye yalnızca `.so` ver.
-- ELF core veya Windows minidump analizi isteniyorsa `crash-mcp` kullan.
-- İki PE x64 build’i karşılaştırma veya AOB imzası kontrolü isteniyorsa `patchlens` kullan.
-- APK unpack/repack/smali/resource iş akışı isteniyorsa `forge-mcp` kullan.
+If a file starts with ZIP magic (`PK`), do not attempt to load it as a native binary. A LIEF parse error from `emu_load` is the expected safe result.
 
-APK, ZIP magic (`PK`) ile başlıyorsa bunu native binary gibi yüklemeye çalışma. `emu_load`/LIEF parse hatası beklenen ve doğru sonuçtur.
+## 3. Safe startup workflow
 
-## 3. Güvenli başlangıç akışı
+1. Check that the user owns or is authorized to analyze the file.
+2. Do not execute the file. Use only the mapped segments and controlled emulation.
+3. Record the path, format, architecture, and analysis goal.
+4. Call `emu_load(path, arch=None)`.
+5. Verify the reported format, architecture, ABI, segment count, and symbol count.
+6. If the function address is unknown, obtain it from symbols, exports, user-provided evidence, or another static analyzer. Do not guess an address.
+7. Provide memory inputs with `mem_inputs` when required and document pointer/endian assumptions.
+8. Start with a small `max_insns` and short `timeout_ms` smoke test. Increase limits only after the first run is understood.
+9. Use `emu_trace` as evidence and `emu_read_mem` to inspect relevant memory changes.
+10. Use `emu_reset` between independent experiments so previous hooks, registers, and memory cannot affect the result.
 
-1. Kullanıcının dosya üzerinde yetkisi olduğunu varsaymak yerine bağlamı kontrol et; yetki belirsizse analiz kapsamını açıklığa kavuştur.
-2. Dosyayı çalıştırma. Sadece emülatörün map ettiği bölümler üzerinde kontrollü analiz yap.
-3. Dosya yolunu, formatı, mimariyi ve analiz amacını kaydet.
-4. `emu_load(path, arch=None)` çağrısını yap.
-5. Sonuçtaki format, architecture, ABI, segment count ve symbol count değerlerini kontrol et.
-6. Fonksiyon adresi kesin değilse export/symbol bilgisi, kullanıcı girdisi veya başka bir statik analiz aracından adres edin. Adresi tahmin ederek emülasyon başlatma.
-7. Girdi belleği gerekiyorsa `mem_inputs` ile yaz; native pointer ve endian varsayımlarını açıkça belirt.
-8. Önce düşük `max_insns` ve kısa `timeout_ms` ile smoke test yap. Başarılıysa sınırları kontrollü artır.
-9. Sonucu `emu_trace` ile kanıtla; gerekiyorsa `emu_read_mem` ile değişen belleği oku.
-10. Her deney serisinden önce veya sonra `emu_reset` kullanarak eski session state’inin sonucu etkilemesini önle.
-
-## 4. Araç seçimi ve kullanım kuralları
+## 4. Tool rules
 
 ### `emu_load`
 
-Binary’yi parse eder ve session’a yükler. `arch` yalnızca otomatik algılama yetersizse verilir: `x86`, `x64`, `arm`, `arm64`. Load sonucu başarısızsa dosyayı yeniden adlandırmak veya extension değiştirmek çözüm değildir; gerçek format hatasını raporla.
+Loads a binary into the session. Use `arch` only when auto-detection is insufficient: `x86`, `x64`, `arm`, or `arm64`. If loading fails, changing the extension is not a fix; report the actual format error.
 
 ### `emu_run`
 
-Tek bir fonksiyonu emüle eder. `func_addr`, `args`, `mem_inputs`, `max_insns` ve `timeout_ms` kullanılır. İlk denemede varsayılan sınırlara yakın kal. `stop_reason` dönüş değerinden daha önemlidir: `completed`, unmapped call, invalid memory veya timeout durumlarını birbirinden ayır.
+Emulates one function using `func_addr`, `args`, `mem_inputs`, `max_insns`, and `timeout_ms`. Treat `stop_reason` as essential evidence. Distinguish completion, unmapped calls, invalid memory, and timeout; do not report a return value as reliable when execution did not complete.
 
 ### `emu_trace`
 
-Fonksiyonun hangi adreslere gittiğini ve memory read/write sayaçlarını gösterir. Büyük trace’i tek seferde isteme; `limit` ve `offset` ile sayfala. Trace bir runtime garantisi değildir; sadece emülatörün bu girişle gözlediği yolu kanıtlar.
+Shows executed addresses and memory read/write counts. Paginate large traces with `limit` and `offset`. A trace is an observed emulation path, not a guarantee of runtime behavior.
 
-### `emu_read_mem` ve `emu_write_mem`
+### `emu_read_mem` and `emu_write_mem`
 
-Sadece session belleği içindir. `emu_write_mem` mutasyon yapar; kullanıcı istemedikçe yazma yapma. Yazmadan önce adresin mapped olduğunu ve yazılacak byte sayısını kontrol et. ASCII çıktıyı binary kanıt gibi yorumlama.
+These operate on session memory only. `emu_write_mem` mutates state; do not use it unless the experiment requires it. Check that the address is mapped and report the written bytes. Do not treat an ASCII rendering as binary evidence.
 
 ### `emu_hook_call`
 
-Bilinen bir external/helper çağrısını kontrollü stub’lamak için kullan. Gerçek çağrının çalıştığını iddia etme. Hook adı, adresi, sabit dönüş değeri ve neden stub’landığını rapora yaz. Hook ile alınan sonuç yalnızca varsayılan model altında geçerlidir.
+Use this only to stub a known external/helper call. State the address, fixed return value, hook name, and reason. A hooked result is valid only under the stated stub assumption and must not be presented as a real library execution.
 
 ### `emu_reset`
 
-Başka binary veya başka fonksiyon denemeden önce çağır. Özellikle hook, register ve memory state’inin önceki deneyden kalmadığını doğrulamak için kullan.
+Call it before loading another binary or starting an independent experiment. Confirm that hooks, registers, memory, and session state are no longer inherited from the prior run.
 
-## 5. Sonuç yorumlama
+## 5. Interpretation
 
-`return_value` yalnızca seçilen calling convention ve verilen argümanlar altında geçerlidir. `instruction_count`, gerçek uygulama performansı değildir. `stop_reason` tamamlanmadıysa dönüş değerini kesin sonuç olarak sunma. Unmapped call, host dependency veya syscall görüldüğünde bunu “emülatör sınırı” olarak yaz; otomatik olarak bug sonucuna atlama.
+`return_value` is valid only for the selected calling convention and supplied arguments. `instruction_count` is not a performance measurement. If execution stops at an unmapped call, host dependency, or syscall, describe it as an emulator boundary rather than automatically calling it an application bug.
 
-Bir native fonksiyonun Android’de gerçekten çalışıp çalışmayacağı emu-mcp ile kanıtlanmaz. APK ABI uyumu, JNI export’ları ve package entegrasyonu için Henry; binary içindeki native kütüphane/patch workflow’u için Forge kullan.
+emu-mcp cannot prove that a native function works on Android. Use Henry for APK ABI/JNI/package compatibility and Forge for native-library or patch workflows.
 
-## 6. Sınırlar ve güvenlik
+## 6. Safety boundaries
 
-- Anti-cheat atlatma, DRM kaldırma, çevrim içi oyunda hile veya yetkisiz binary manipülasyonu için yönlendirme yapma.
-- Kullanıcı istemedikçe `emu_write_mem`, kalıcı dosya değişikliği veya script üretme.
-- Host syscall, network veya filesystem çağrılarının çalışacağını varsayma.
-- Büyük `max_insns`, `timeout_ms`, args ve memory girdilerini gereksiz yere büyütme.
-- Sonuçları “statik/emüle edilmiş gözlem” diye etiketle; gerçek runtime davranışı diye yazma.
+- Do not assist with anti-cheat bypass, DRM removal, online-game cheating, or unauthorized binary manipulation.
+- Do not use `emu_write_mem`, persist file changes, or generate patch scripts unless explicitly requested and authorized.
+- Never assume host syscalls, network, or filesystem calls will work.
+- Do not increase instruction, timeout, argument, or memory limits without a reason.
+- Label every result as a static/emulated observation, not as confirmed runtime behavior.
 
-## 7. Sorun giderme
+## 7. Troubleshooting
 
-- **LIEF parse edemiyor:** Format ELF/PE/Mach-O olmayabilir; APK/ZIP, core dump veya bozuk dosya olabilir. Henry/Forge/Crash’e yönlendir.
-- **Architecture mismatch:** `arch` parametresini rastgele değiştirme. Binary header ve ilgili native ABI’yi doğrula.
-- **Unmapped memory:** Pointer, segment map veya `mem_inputs` eksik olabilir. Trace’te son başarılı adresi incele.
-- **Timeout:** `max_insns` ve `timeout_ms` artırmadan önce döngü veya external call olup olmadığını trace ile kontrol et.
-- **Eski deney etkisi:** `emu_reset`, sonra `emu_load` ile temiz session oluştur.
+- **LIEF cannot parse the file:** it may be an APK/ZIP, core dump, unsupported format, or corrupt file. Route it to Henry, Forge, or Crash as appropriate.
+- **Architecture mismatch:** do not randomly change `arch`; verify the header and native ABI.
+- **Unmapped memory:** inspect the last successful trace address and check segment mapping or missing `mem_inputs`.
+- **Timeout:** inspect for loops or external calls before increasing limits.
+- **State contamination:** call `emu_reset`, then `emu_load`, and rerun from a clean session.
 
-## 8. Test ve kalite kontrol
+## 8. Tests and quality checks
 
-Kod değişikliği yaptıysan en az şunları çalıştır:
+After code changes, run:
 
 ```bash
 pytest -q
@@ -92,8 +90,8 @@ ruff check src tests
 mypy src
 ```
 
-MCP protocol değiştiyse `tests/test_mcp.py` ve session testlerini ayrıca çalıştır. Bir bug düzeltildiğinde önce başarısız olacak regression testi yaz, sonra düzeltmeyi uygula. Kullanıcı açıkça istemedikçe test fixture’larını gerçek kullanıcı dosyalarıyla değiştirme.
+When changing the MCP protocol, also run the MCP and session tests. For every bug fix, write a regression test that fails before the fix. Do not replace normal fixtures with user files unless explicitly requested.
 
-## 9. Rapor formatı
+## 9. Report format
 
-Rapor; dosya yolu, format, mimari, kullanılan araç çağrıları, argümanlar, stop reason, instruction count, önemli trace adresleri ve sınırlamaları içermelidir. Bir sonuç hook veya sentetik memory input ile elde edildiyse bunu mutlaka belirt. Başarısız emülasyonu başarı gibi gösterme.
+Include the input path, format, architecture, tool calls, arguments, stop reason, instruction count, important trace addresses, and limitations. State when a result depends on a hook or synthetic memory input. Never describe an incomplete emulation as successful.
