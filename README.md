@@ -5,87 +5,69 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 
-**emu-mcp** is an MCP server that lets an AI verify reverse-engineering guesses
-by emulating single functions in isolation with Unicorn. No syscalls, filesystem,
-or network are emulated; unknown calls stop execution and report their address.
+**emu-mcp** is a Model Context Protocol (MCP) server for checking reverse-engineering hypotheses by emulating one function at a time with [Unicorn](https://www.unicorn-engine.org/). Load an ELF, PE, or Mach-O binary, provide known arguments and memory, and inspect the return value, registers, execution trace, or memory changes.
 
-> **Turkish / Türkçe:** emu-mcp, Unicorn motoru ile tek bir fonksiyonu izole
-> olarak emulate eden bir MCP sunucusudur. Reverse engineering tahminlerini
-> doğrulamak için kullanılır. Hiçbir syscall, dosya sistemi veya ağ emüle
-> edilmez; bilinmeyen çağrılar durdurulur ve adresi raporlanır.
+The server is intentionally an emulator rather than a full process runtime: it does not emulate syscalls, filesystem access, or network access. Calls to unmapped or otherwise unsupported code stop execution and report the address.
 
----
+> **Turkish / Türkçe:** emu-mcp, reverse-engineering tahminlerini doğrulamak için Unicorn ile tek tek fonksiyonları emulate eden bir MCP sunucusudur. Syscall, dosya sistemi veya ağ emüle edilmez; bilinmeyen çağrılar durdurulur ve adresi raporlanır.
 
-## ✨ What's New in v0.1.1
+## What it supports
 
-- 🪟 **Microsoft x64 (PE) calling convention**: rcx/rdx/r8/r9 + xmm0..xmm3, 32-byte shadow space
-- ⚡ **AVX/VEX support**: AVX-compiled binaries (GCC 15) now emulate correctly
-- 🛡 **Input limits**: bounded `max_insns`, `timeout_ms`, args, trace pages
-- 🧪 **48 tests** (Linux + Windows, Python 3.10–3.12)
-- 📋 **Lint & type checks** (ruff + mypy) in CI
-
-## Why
-
-When reverse-engineering a binary, you form hypotheses about what a function
-does. `emu-mcp` lets you **run that function with known inputs** in an isolated
-emulator and check the result, instead of trusting the guess.
-
-Supported architectures: **x86, x64, arm, arm64**.
-
----
-
-## Features
-
-- Parse ELF / PE / Mach-O binaries with LIEF and auto-detect architecture.
-- Emulate a single function with arguments passed per calling convention:
-  System V AMD64 for ELF/Mach-O x64, Microsoft x64 for PE, cdecl for x86,
-  AAPCS for ARM and AAPCS64 for ARM64.
-- Pre-write memory inputs, read/write memory, stub libc/API calls.
-- Trace executed addresses and memory reads/writes (paginated with limit/offset).
-- Hard limits on instruction count and wall-clock time to prevent runaway emulation.
-- x86/x64 stack alignment (RSP 8 mod 16) and ARM SP alignment.
-- Floating-point (XMM) argument and return-value stub support.
-- Clean, machine-readable JSON output suitable for AI agents.
-- No syscalls, filesystem, or network are emulated.
-- Unknown calls stop execution and report their address.
-
----
+- **Binary formats:** ELF, PE, and Mach-O, parsed with LIEF.
+- **Architectures:** x86, x64, ARM, and ARM64.
+- **Calling conventions:** cdecl (x86), System V AMD64 (ELF/Mach-O x64), Microsoft x64 (PE x64), AAPCS (ARM), and AAPCS64 (ARM64). The convention is selected from the loaded binary and returned as `abi` by `emu_load`.
+- **Inputs and inspection:** pre-write memory inputs, persistent memory reads and writes, register results, and paginated code/memory-access traces.
+- **Stubs:** fixed-return hooks for libc/API calls that are not emulated.
+- **Floating point:** floating-point arguments and return values through the supported SIMD/XMM registers.
+- **Bounded execution:** instruction-count and wall-clock limits are validated for every emulation call.
 
 ## Install
 
-emu-mcp is distributed from GitHub; it is not published on PyPI.
+emu-mcp is currently distributed from GitHub and is not published on PyPI. Python 3.10 or newer is required.
 
-### From GitHub (pinned release)
+### Install a tagged release
+
 ```bash
-pip install "emu-mcp @ git+https://github.com/RivaExits0/emu-mcp.git@v0.1.1"
+python -m pip install "emu-mcp @ git+https://github.com/RivaExits0/emu-mcp.git@v0.1.1"
 ```
 
-### From Source
+### Install from a checkout
+
 ```bash
 git clone https://github.com/RivaExits0/emu-mcp.git
 cd emu-mcp
-pip install -e .[dev]    # or just `pip install -e .` for production
+python -m pip install -e .
 ```
 
-> **System requirements (Linux):** `gcc-x86-64-linux-gnu` and `binutils` for building test binaries. On Windows, cross-compilation is not required for the test suite.
+For the test suite, install the development extra:
 
----
+```bash
+python -m pip install -e ".[dev]"
+```
 
-## Run
+On Linux, the binary-building tests and demo use `x86_64-linux-gnu-gcc` and `binutils`. The CI job also installs i686, ARM, and AArch64 cross-compilers so the ABI tests can exercise those targets. Windows does not require cross-compilation for its test run.
+
+## Run the MCP server
+
+The packaged console entrypoint is:
 
 ```bash
 emu-mcp
-# or
-python -m emu_mcp
 ```
 
-The server speaks MCP over **stdio**.
+The equivalent module invocation is:
 
----
+```bash
+python -m emu_mcp.server
+```
 
-## Claude Desktop Integration
+The server uses MCP **stdio transport**. It is intended to be started by an MCP client; it does not expose an HTTP or SSE transport.
 
-Add to `claude_desktop_config.json`:
+## Client configuration
+
+### Claude Desktop
+
+Add the following to `claude_desktop_config.json` after installing emu-mcp into an environment on the client’s `PATH`:
 
 ```json
 {
@@ -99,13 +81,23 @@ Add to `claude_desktop_config.json`:
 }
 ```
 
-> **Windows:** If installed via pip, `emu-mcp` should be on PATH. Otherwise use full path: `C:\\path\\to\\emu-mcp\\.venv\\Scripts\\emu-mcp.exe`.
+On Windows, use the full path to the executable if it is not on `PATH`, for example:
 
----
+```json
+{
+  "mcpServers": {
+    "emu-mcp": {
+      "command": "C:\\path\\to\\.venv\\Scripts\\emu-mcp.exe",
+      "args": [],
+      "env": {}
+    }
+  }
+}
+```
 
-## OpenCode Integration
+### OpenCode
 
-Add to `opencode.json`:
+Add the following to `opencode.json`:
 
 ```json
 {
@@ -119,218 +111,112 @@ Add to `opencode.json`:
 }
 ```
 
----
+## MCP tools
 
-## MCP Tools
+Call `emu_load` first. A successful load resets the previous session and maps the binary’s loadable segments. Use `emu_reset` between unrelated analyses.
 
-| Tool | Description | When to call |
-|------|-------------|--------------|
-| `emu_load(path, arch=None)` | Parse a binary and map its segments into Unicorn memory. | First, before any emulation. |
-| `emu_run(func_addr, args=[], mem_inputs={}, max_insns=100000, timeout_ms=5000)` | Emulate one function, return value + registers. | After `emu_load`. |
-| `emu_trace(func_addr, args=[], mem_inputs={}, limit=50, offset=0, max_insns=100000, timeout_ms=5000)` | Trace addresses and memory access (paginated). | After `emu_run` to see execution flow. |
-| `emu_read_mem(addr, length, fmt="hex"|"ascii")` | Read up to 4096 bytes from emulated memory. | To inspect memory after emulation. |
-| `emu_write_mem(addr, data_hex)` | Write hex data to emulated memory. | To set up inputs before `emu_run`. |
-| `emu_hook_call(addr, return_value, name=None)` | Stub a call (malloc, strlen, …) with a fixed return value. | To avoid calling unsupported libc functions. |
-| `emu_reset()` | Reset the emulation session (clear memory, registers, hooks). | Between unrelated emulations. |
+| Tool | Purpose |
+| --- | --- |
+| `emu_load(path, arch=None)` | Parse an ELF, PE, or Mach-O binary with LIEF, map its segments, and report format, architecture, ABI, segment count, and symbol count. Architecture is auto-detected unless `arch` is supplied (`x86`, `x64`, `arm`, or `arm64`). |
+| `emu_run(func_addr, args=[], mem_inputs={}, max_insns=100000, timeout_ms=5000)` | Emulate one function and return `return_value`, all captured registers, `instruction_count`, and `stop_reason`. `mem_inputs` maps hexadecimal or decimal addresses to hexadecimal bytes. |
+| `emu_trace(func_addr, args=[], mem_inputs={}, limit=50, offset=0, max_insns=100000, timeout_ms=5000)` | Emulate a function and return the stop reason, executed addresses, and memory read/write counts with a paginated address list. |
+| `emu_read_mem(addr, length, fmt="hex")` | Read up to 4096 bytes from emulated memory as lowercase hex or ASCII (`fmt` is `hex` or `ascii`). |
+| `emu_write_mem(addr, data_hex)` | Write hexadecimal bytes to emulated memory. The write remains available in the current session and returns the number of bytes written. |
+| `emu_hook_call(addr, return_value, name=None)` | Stub a call at `addr`, skip its body, and return a fixed value. A float return value is placed in the supported floating-point return register. |
+| `emu_reset()` | Unload the binary and clear memory, registers, hooks, and session state. Returns `reset ok`. |
 
----
+Tool results are text: successful structured results from `emu_load`, `emu_run`, and `emu_hook_call` are JSON strings; errors are returned with an `error:` prefix.
 
-### Tool: `emu_load`
+### Minimal tool sequence
 
-**Example call:**
+The following illustrates the intended order. Function addresses must belong to the loaded binary; obtain them from the binary’s symbols or another analysis tool.
+
 ```json
-{"tool": "emu_load", "args": {"path": "tests/sample_x64", "arch": null}}
+{"tool":"emu_load","args":{"path":"tests/sample_x64"}}
+{"tool":"emu_run","args":{"func_addr":"0x4011d0","args":[5,7]}}
+{"tool":"emu_trace","args":{"func_addr":"0x4011d0","args":[5,7],"limit":50,"offset":0}}
 ```
 
-**Example output:**
-```json
-{
-  "format": "elf",
-  "arch": "x64",
-  "entry": "0x401000",
-  "segments": [
-    {"vaddr": "0x400000", "memsz": 0x2000, "filesz": 0x1f00, "offset": 0}
-  ],
-  "base_address": "0x400000"
-}
-```
+A typical `emu_run` result is JSON in the tool’s text payload:
 
----
-
-### Tool: `emu_run`
-
-**Example call:**
-```json
-{"tool": "emu_run", "args": {"func_addr": "0x4011d0", "args": [5, 7], "max_insns": 100000}}
-```
-
-**Example output:**
 ```json
 {
   "return_value": 12,
   "stop_reason": "returned",
   "instruction_count": 11,
-  "registers": {"rax": 12, "rip": "0x4011db", ...}
+  "registers": {"rax": 12, "rip": "0x4011db"}
 }
 ```
 
----
+## Limits and safety boundaries
 
-### Tool: `emu_trace`
+Every tool call is bounded or size-limited as follows:
 
-**Example call:**
-```json
-{"tool": "emu_trace", "args": {"func_addr": "0x4011d0", "args": [5, 7], "limit": 50, "offset": 0}}
-```
+| Input | Accepted range or default |
+| --- | --- |
+| `max_insns` | `1..10,000,000`; default `100,000` |
+| `timeout_ms` | `1..60,000`; default `5,000` |
+| `args` | At most 64 values |
+| `emu_trace.limit` | `1..10,000`; default `50` |
+| `emu_trace.offset` | `0` or greater; default `0` |
+| `emu_read_mem.length` | `0..4,096` |
+| `emu_write_mem` data | At most 65,536 bytes |
+| `mem_inputs` total | At most 1 MiB |
 
-**Example output:**
-```
-stop: returned, insns: 11
-called addresses:
-  0x4011d0
-  0x4011d4
-  0x4011d5
-  0x4011d8
-```
+The emulator maps binary segments and session memory into Unicorn; it does not provide the loaded code with host syscalls, host filesystem access, or host network access. Unknown or unmapped calls do not become real library calls: execution stops and reports the failure address. These boundaries are not a substitute for a separate security sandbox when analyzing untrusted binaries or inputs.
 
----
+Important limitations:
 
-## Supported Architectures
+- This is single-function emulation, not complete operating-system or process emulation.
+- External dependencies must be represented with `emu_hook_call`; no real libc/API implementation is loaded automatically.
+- Floating-point support is limited to the implemented SIMD/XMM argument and return-register paths.
+- x86 uses cdecl; stdcall and fastcall are not selected automatically.
+- A loaded session is process-local. `emu_reset` clears it, and a new `emu_load` starts from a clean session.
 
-| Architecture | Calling Convention | Status |
-|--------------|-------------------|--------|
-| x86 (32-bit) | cdecl | ✅ |
-| x64 ELF / Mach-O | System V AMD64 | ✅ |
-| x64 PE (Windows) | Microsoft x64 (rcx/rdx/r8/r9, shadow space) | ✅ |
-| ARM (32-bit) | AAPCS | ✅ |
-| ARM64 (AArch64) | AAPCS64 | ✅ |
+## Development and testing
 
-The convention is selected automatically from the binary format; `emu_load`
-reports it in the `abi` field.
-
----
-
-## Testing
+Install development dependencies and build the Linux fixtures:
 
 ```bash
-# Build test binaries (Linux only)
+python -m pip install -e ".[dev]"
 make all
+```
 
-# Run test suite
+Run the complete Python test suite:
+
+```bash
 pytest -q
 # or
 make test
+```
 
-# Run demo
+`make test` builds the default fixtures, runs `python3 -m pytest -q`, and then runs `python3 tests/test_hard.py` explicitly. The test suite covers MCP-over-stdio registration and results, session reset behavior, limits, ELF emulation, recursion, indirect calls, stack arguments, structs by pointer, nested calls, memory modification, libc hooks, floating-point registers, and error handling.
+
+Run the end-to-end demo:
+
+```bash
 make demo
 # or
 python examples/demo.py
 ```
 
-Runs `tests/test_emu.py`, `tests/test_hard.py`, and `examples/demo.py`.
-
-The hard suite covers:
-- Recursion (factorial)
-- Function pointers (indirect calls)
-- Stack arguments (many-arg functions)
-- Structs by pointer
-- In-place memory modification
-- Nested calls
-- Libc hooks (strcmp)
-- Floating point (XMM registers)
-- Error cases (unmapped memory, instruction limit)
-
-### Demo
+The CI checks can be run locally with the corresponding optional tools:
 
 ```bash
-make demo
+python -m pip install -e ".[lint]"
+ruff check src tests
+mypy src/emu_mcp
 ```
 
-Expected output:
-```
-=== Demo 1: add(5, 7) ===
-result=12 stop=returned insns=11
-...
-ALL DEMO CHECKS PASSED
-```
+## Project layout
 
----
-
-## Architecture
-
-```
+```text
 src/emu_mcp/
-├── server.py      MCP tool definitions (stdio transport)
-├── emulator.py    Unicorn engine, calling conventions, hooks, tracing
-├── loader.py      LIEF-based binary parsing and segment mapping
-└── platform_utils.py  Cross-platform paths, subprocess, file I/O
+├── server.py          MCP tool definitions and stdio entrypoint
+├── emulator.py        Unicorn engine, calling conventions, hooks, and tracing
+├── loader.py          LIEF parsing and segment mapping
+└── platform_utils.py  Cross-platform paths, subprocesses, and file I/O helpers
 ```
-
----
-
-## Pagination (`limit` / `offset`)
-
-`emu_trace` supports `limit` and `offset` for long trace lists:
-- `limit`: maximum number of trace lines to return (default 50, max 10,000)
-- `offset`: number of trace lines to skip (default 0)
-
-## Limits
-
-Every tool call is bounded so a bad input cannot hang the server:
-
-| Limit | Value |
-|-------|-------|
-| `max_insns` | 1 .. 10,000,000 (default 100,000) |
-| `timeout_ms` | 1 .. 60,000 (default 5,000) |
-| `args` | at most 64 values |
-| `emu_trace` `limit` | 1 .. 10,000 (default 50) |
-| `emu_read_mem` `length` | 0 .. 4096 |
-| `emu_write_mem` data | 1 .. 65,536 bytes |
-| `mem_inputs` total | 1 MiB |
-
----
-
-## Security Notes
-
-- No syscalls, filesystem, or network are emulated.
-- Unknown calls stop execution and report their address.
-- Instruction count (`max_insns`) and wall-clock timeouts are bounded and
-  validated before execution.
-- Memory is isolated per session; `emu_reset` clears state.
-- Inputs are validated at the MCP boundary (`func_addr`, argument count, trace
-  page size); invalid values return `error: ...` without starting emulation.
-
----
-
-## Limitations
-
-- No real syscall emulation; unknown calls stop execution.
-- No filesystem or network access inside the emulator.
-- Floating-point support is limited to XMM/SIMD argument registers.
-- x86 uses cdecl; stdcall/fastcall are not selected automatically.
-
----
-
-## 🔗 Related Projects
-
-- **forge-mcp** — Game modding toolkit (hex, PE, APK, Unity, Unreal, tables). Use for hex editing, signature generation, APK repacking.
-- **henry-mcp** — Static compatibility analysis for EXE/DLL/APK/Kotlin. Use for checking module compatibility.
-- **crash-mcp** — Crash dump analysis (ELF core + Windows minidump). Use for post-mortem debugging.
-
----
-
-## 📦 Release
-
-- **Latest:** [v0.1.1](https://github.com/RivaExits0/emu-mcp/releases/tag/v0.1.1)
-- **Install from release:** `pip install git+https://github.com/RivaExits0/emu-mcp.git@v0.1.1`
-
-### Create Release
-```bash
-git tag -a v0.1.1 -m "emu-mcp v0.1.1: Bounded tool inputs"
-git push origin v0.1.1
-```
-
----
 
 ## License
 
