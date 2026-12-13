@@ -19,6 +19,7 @@ from emu_mcp.emulator import (  # noqa: E402
     MAX_TRACE_PAGE,
     SESSION,
 )
+from emu_mcp.loader import load_binary  # noqa: E402
 
 SAMPLE_BIN = os.path.join(TESTS, "sample_x64")
 
@@ -52,6 +53,14 @@ def test_argument_count_and_address_validation():
         SESSION.run(add, args=[0] * (MAX_ARGS + 1))
     with pytest.raises(ValueError, match="func_addr"):
         SESSION.run(-1)
+
+
+def test_arch_override_must_match_detected_architecture():
+    ensure_binary()
+    loaded = load_binary(SAMPLE_BIN, arch="x64")
+    assert loaded.arch == "x64"
+    with pytest.raises(ValueError, match="does not match detected binary architecture 'x64'"):
+        load_binary(SAMPLE_BIN, arch="x86")
 
 
 def test_trace_page_limit():

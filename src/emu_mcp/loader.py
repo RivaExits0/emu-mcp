@@ -266,5 +266,9 @@ def load_binary(path: str, arch: str | None = None) -> LoadedBinary:
     a = arch or detected
     if a not in SUPPORTED_ARCHES:
         raise ValueError(f"unsupported arch '{a}'; choose from {sorted(SUPPORTED_ARCHES)}")
+    if arch is not None and arch != detected:
+        raise ValueError(
+            f"arch override '{arch}' does not match detected binary architecture '{detected}'"
+        )
     return LoadedBinary(path=path, arch=a, format=fmt, segments=segments,
                         imagebase=imagebase, symbols=symbols, arm_modes=arm_modes)
