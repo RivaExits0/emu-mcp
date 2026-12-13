@@ -63,11 +63,17 @@ def symbol(binary, name):
 
 @contextlib.asynccontextmanager
 async def server_session():
+    env_path = os.path.dirname(sys.executable)
+    path = os.pathsep.join(filter(None, [env_path, os.environ.get("PATH", "")]))
     params = StdioServerParameters(
         command="emu-mcp",
         args=[],
         cwd=ROOT,
-        env={**os.environ, "PYTHONPATH": os.path.join(ROOT, "src")}
+        env={
+            **os.environ,
+            "PATH": path,
+            "PYTHONPATH": os.path.join(ROOT, "src"),
+        },
     )
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
