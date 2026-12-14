@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Validate binary architecture overrides.
+- Validate emulated memory address bounds.
+- Recognize the Thumb return sentinel.
+- Account for per-slot stack alignment in AAPCS argument setup.
+- Demo: move emulator import after path setup to clear E402.
+
+### Changed
+- MCP smoke test runner uses the active Python environment; documentation
+  and AI skill guide updates.
+
 ## [0.1.1] - 2026-11-30
 
 ### Fixed
@@ -59,4 +72,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Instruction count and wall-clock timeouts prevent runaway emulation
 - Memory isolated per session; `emu_reset` clears state
 
+[Unreleased]: https://github.com/RivaExits0/emu-mcp/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/RivaExits0/emu-mcp/releases/tag/v0.1.1
 [0.1.0]: https://github.com/RivaExits0/emu-mcp/releases/tag/v0.1.0

@@ -7,7 +7,7 @@ from typing import Any, Dict, Optional
 
 try:  # mcp v1
     from mcp.server.fastmcp import FastMCP  # type: ignore[attr-defined]
-except Exception:  # mcp v2 renamed FastMCP to MCPServer
+except ImportError:  # mcp v2 renamed FastMCP to MCPServer
     from mcp.server.mcpserver import MCPServer as FastMCP
 
 from emu_mcp.emulator import DEFAULT_MAX_INSNS, DEFAULT_TIMEOUT_MS, MAX_READ, SESSION
